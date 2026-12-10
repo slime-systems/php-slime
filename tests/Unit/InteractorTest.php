@@ -3,10 +3,12 @@
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use SlimeSystems\Bridge\Laravel\InteractorFactory;
 use SlimeSystems\Eloquent\Interactor;
 use SlimeSystems\Eloquent\StaleRecordException;
 use SlimeSystems\Eloquent\State;
 use SlimeSystems\Eloquent\StateType;
+use SlimeSystems\Hatsume\DomainEventDispatcher;
 
 class TestProcess {
   public function __construct(public array $state = [], public array $events = []) {
@@ -174,5 +176,32 @@ describe('Eloquent Interactor', function () {
     expect($record)->not->toBeNull()
       ->and($record->state)->toBe(['user' => 'Sam'])
       ->and($record->next_position)->toBe(2);
+  });
+
+  test('InteractorFactory resolves DomainEventDispatcher lazily via container', function () {
+    $resolved = false;
+    $dispatched = [];
+
+    $this->app->singleton(DomainEventDispatcher::class, function () use (&$resolved, &$dispatched) {
+      $resolved = true;
+      return new DomainEventDispatcher(function ($events, $context) use (&$dispatched) {
+        $dispatched = ['events' => $events, 'context' => $context];
+      });
+    });
+
+    $factory = new InteractorFactory($this->app);
+    expect($resolved)->toBeFalse();
+
+    $interactor = $factory->make(
+      stateKey: ['type' => 'wallet', 'id' => 'w-factory'],
+      loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
+      context: ['actor' => 'usr-9'],
+    );
+
+    expect($resolved)->toBeTrue();
+
+    $interactor((object)['event' => 'opened', 'state' => ['balance' => 25]]);
+    expect($dispatched['events'])->toBe(['opened'])
+      ->and($dispatched['context']['actor'])->toBe('usr-9');
   });
 });
