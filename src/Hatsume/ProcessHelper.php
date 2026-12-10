@@ -9,6 +9,7 @@ trait ProcessHelper {
   protected array $eventHandlers = [];
   protected array $state = [];
   protected array $pendingEvents = [];
+  private bool $eventHandlersRegistered = false;
 
   /**
    * Get or access state by reference so $this->state()['key'] = val works.
@@ -22,8 +23,8 @@ trait ProcessHelper {
   }
 
   /**
-   * Hook for registering event handlers. Override in process classes.
-   * Be sure to call this method in the constructor of classes that use this trait.
+   * Hook for registering event handlers. Override in process classes;
+   * invoked automatically before the first apply() if not called in __construct().
    */
   protected function registerEventHandlers(): void {
   }
@@ -36,6 +37,11 @@ trait ProcessHelper {
   }
 
   protected function apply(mixed ...$events): array {
+    if (!$this->eventHandlersRegistered) {
+      $this->eventHandlersRegistered = true;
+      $this->registerEventHandlers();
+    }
+
     $applied = [];
     $queue = $events;
 

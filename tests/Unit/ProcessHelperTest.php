@@ -185,4 +185,21 @@ describe('ProcessHelper', function () {
     expect($processA->state()['sub'])->toBe('A')
       ->and($processB->state()['sub'])->toBe('B');
   });
+
+  test('auto-invokes registerEventHandlers on first apply without constructor call', function () {
+    $process = new class {
+      use ProcessHelper;
+
+      protected function registerEventHandlers(): void {
+        $this->on(OrderItemAdded::class, fn() => $this->state['count'] = ($this->state['count'] ?? 0) + 1);
+      }
+
+      public function add(): void {
+        $this->apply(new OrderItemAdded());
+      }
+    };
+
+    $process->add();
+    expect($process->state()['count'])->toBe(1);
+  });
 });

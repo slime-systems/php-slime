@@ -87,5 +87,13 @@ describe('Event Plumbing (Dispatcher, Queue, Router, BusBridge)', function () {
 
     expect($forwarded)->toHaveCount(1)
       ->and($forwarded[0]->data['k'])->toBe('v');
+
+    // Skips replay events by default
+    $bridge([$event], ['_is_replay' => true]);
+    expect($forwarded)->toHaveCount(1);
+
+    $replayBridge = new EventBusBridge($laravelDispatcher, skipOnReplay: false);
+    $replayBridge([$event], ['_is_replay' => true]);
+    expect($forwarded)->toHaveCount(2);
   });
 });

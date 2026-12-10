@@ -119,4 +119,13 @@ describe('OpaqueToken & ContinuationToken (PASETO v4.local)', function () {
         throw new \LogicException('Permission denied');
       }))->toThrow(\LogicException::class, 'Permission denied');
   });
+
+  it('enforces PASETO v4 implicitAssertion when encrypting and decrypting', function () use ($secret) {
+    $opaque = new OpaqueToken($secret);
+    $token = $opaque->encrypt(['scope' => 'export'], implicitAssertion: 'project:42');
+
+    expect($opaque->decrypt($token, implicitAssertion: 'project:42')['scope'])->toBe('export')
+      ->and(fn() => $opaque->decrypt($token, implicitAssertion: 'project:99'))->toThrow(TokenException::class)
+      ->and(fn() => $opaque->decrypt($token))->toThrow(TokenException::class);
+  });
 });

@@ -7,6 +7,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 class EventBusBridge {
   public function __construct(
     private readonly Dispatcher $dispatcher,
+    private readonly bool $skipOnReplay = true,
   ) {
   }
 
@@ -17,6 +18,10 @@ class EventBusBridge {
    * @param array<string, mixed> $context Dispatch context
    */
   public function __invoke(mixed $events, array $context = []): void {
+    if ($this->skipOnReplay && ($context['_is_replay'] ?? false)) {
+      return;
+    }
+
     $eventList = is_iterable($events)
       ? (is_array($events) ? $events : iterator_to_array($events))
       : [$events];

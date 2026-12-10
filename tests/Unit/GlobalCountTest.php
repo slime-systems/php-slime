@@ -12,11 +12,11 @@ describe('GlobalCount Eloquent Model & Atomic Sequence Generator', function () {
       GlobalCount::createBlueprint($table);
     });
 
-    GlobalCount::setDefaultInitialValue(null);
+    GlobalCount::resolveInitialValueUsing(null);
   });
 
   afterEach(function () {
-    GlobalCount::setDefaultInitialValue(null);
+    GlobalCount::resolveInitialValueUsing(null);
   });
 
   test('allocates monotonically increasing sequence numbers starting from default 1', function () {
@@ -54,15 +54,25 @@ describe('GlobalCount Eloquent Model & Atomic Sequence Generator', function () {
       ->and($order2)->toBe(1001);
   });
 
-  test('respects configurable default initial value scalar or closure', function () {
-    GlobalCount::setDefaultInitialValue(500);
+  test('respects configurable default initial value scalar or key-aware resolver lazily', function () {
+    GlobalCount::resolveInitialValueUsing(500);
 
     expect(GlobalCount::nextValue('custom-seq'))->toBe(500)
       ->and(GlobalCount::nextValue('custom-seq'))->toBe(501);
 
-    // Closure generator
-    GlobalCount::setDefaultInitialValue(fn() => 9999);
-    expect(GlobalCount::nextValue('closure-seq'))->toBe(9999);
+    // Key-aware resolver is only called when creating the sequence
+    $calls = 0;
+    GlobalCount::resolveInitialValueUsing(function (string $key) use (&$calls) {
+      $calls++;
+      return $key === 'invoice' ? 9999 : 100;
+    });
+
+    expect(GlobalCount::nextValue('invoice'))->toBe(9999)
+      ->and(GlobalCount::nextValue('invoice'))->toBe(10000)
+      ->and($calls)->toBe(1);
+
+    // Per-call callable initialValue
+    expect(GlobalCount::nextValue('random-seq', fn() => 42))->toBe(42);
   });
 
   test('randomInitialValue generates positive integers within RubySlime boundary', function () {

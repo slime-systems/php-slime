@@ -44,15 +44,15 @@ class ContinuationToken {
    * Decrypt and verify a continuation token, asserting that the subject matches.
    *
    * @param string $token The encrypted token
-   * @param string|null $expectedSubject The expected stream/operation subject
+   * @param string $expectedSubject The expected stream/operation subject
    * @return array The cursor data payload array
    * @throws TokenException
    */
-  public function decode(string $token, ?string $expectedSubject = null): array {
+  public function decode(string $token, string $expectedSubject): array {
     $payload = $this->opaqueToken->decrypt($token, implicitAssertion: $expectedSubject);
 
     $sub = $payload['sub'] ?? null;
-    if ($expectedSubject !== null && $sub !== $expectedSubject) {
+    if ($sub !== $expectedSubject) {
       throw new TokenException(TokenException::INVALID, "Continuation token subject mismatch: expected [{$expectedSubject}] but got [{$sub}].");
     }
 

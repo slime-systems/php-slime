@@ -20,11 +20,11 @@ use Illuminate\Database\Schema\Blueprint;
 class GlobalCount extends Model {
   public const DEFAULT_KEY = 'global-count';
   /**
-   * Global default initial value resolver or scalar.
+   * Global initial value resolver or scalar.
    *
    * @var int|Closure|null
    */
-  protected static int|Closure|null $defaultInitialValue = null;
+  protected static int|Closure|null $initialValueResolver = null;
   /**
    * Indicates if the model should be timestamped.
    *
@@ -69,10 +69,12 @@ class GlobalCount extends Model {
   }
 
   /**
-   * Set a custom default initial value or factory closure.
+   * Configure a global default initial value or resolver callback (receives sequence $key).
    */
-  public static function setDefaultInitialValue(int|Closure|null $value): void {
-    static::$defaultInitialValue = $value;
+  public static function resolveInitialValueUsing(int|callable|null $resolver): void {
+    static::$initialValueResolver = is_callable($resolver) && !$resolver instanceof Closure
+      ? Closure::fromCallable($resolver)
+      : $resolver;
   }
 
   /**
@@ -87,12 +89,10 @@ class GlobalCount extends Model {
    * Atomically obtain the next sequence number and advance the counter.
    *
    * @param string $key Sequence identifier (defaults to 'global-count')
-   * @param int|null $initialValue Initial starting value if sequence does not exist
+   * @param int|callable|null $initialValue Initial starting value or resolver if sequence does not exist
    * @return int Allocated sequence number
    */
-  public static function nextValue(string $key = self::DEFAULT_KEY, ?int $initialValue = null): int {
-    $initial = $initialValue ?? static::resolveDefaultInitialValue();
-
+  public static function nextValue(string $key = self::DEFAULT_KEY, int|callable|null $initialValue = null): int {
     while (true) {
       // 1. Ensure the sequence record exists, handling race collisions on insert
       $record = static::where('key', $key)->first();
@@ -100,7 +100,7 @@ class GlobalCount extends Model {
         try {
           $record = static::create([
             'key' => $key,
-            'next_value' => $initial,
+            'next_value' => static::resolveInitialValue($key, $initialValue),
           ]);
         } catch (QueryException $e) {
           // Unique constraint collision if another worker inserted at the exact same moment
@@ -130,18 +130,12 @@ class GlobalCount extends Model {
   }
 
   /**
-   * Resolve the default starting value for new sequences.
+   * Resolve the starting value for a newly created sequence.
    */
-  public static function resolveDefaultInitialValue(): int {
-    if (static::$defaultInitialValue instanceof Closure) {
-      return (int)call_user_func(static::$defaultInitialValue);
-    }
+  protected static function resolveInitialValue(string $key, int|callable|null $override = null): int {
+    $resolver = $override ?? static::$initialValueResolver ?? 1;
 
-    if (is_int(static::$defaultInitialValue)) {
-      return static::$defaultInitialValue;
-    }
-
-    return 1;
+    return (int)(is_callable($resolver) ? $resolver($key) : $resolver);
   }
 
   /**

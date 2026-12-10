@@ -46,11 +46,11 @@ class OpaqueToken {
    *
    * @param array $payload
    * @param string|null $keyId Key identifier to store in the token footer
-   * @param string|null $implicitAssertion Optional implicit assertion (associated data bound to AEAD)
+   * @param array|string|null $implicitAssertion Optional implicit assertion (associated data bound to AEAD)
    * @return string PASETO v4.local token string
    * @throws TokenException
    */
-  public function encrypt(array $payload, ?string $keyId = null, ?string $implicitAssertion = null): string {
+  public function encrypt(array $payload, ?string $keyId = null, array|string|null $implicitAssertion = null): string {
     $kid = $keyId ?? $this->defaultKeyId;
     $secret = ($this->fetchSecret)($kid);
 
@@ -66,6 +66,10 @@ class OpaqueToken {
 
       if ($kid !== null && $kid !== '') {
         $builder->setFooter($kid);
+      }
+
+      if ($implicitAssertion !== null && $implicitAssertion !== '' && $implicitAssertion !== []) {
+        $builder->setImplicitAssertions(is_array($implicitAssertion) ? $implicitAssertion : [$implicitAssertion]);
       }
 
       return $builder->toString();
@@ -89,12 +93,12 @@ class OpaqueToken {
    * Decrypt and verify a PASETO v4.local token.
    *
    * @param string $token
-   * @param string|null $implicitAssertion Optional implicit assertion passed during encryption
+   * @param array|string|null $implicitAssertion Optional implicit assertion passed during encryption
    * @param callable|null $handleResult Optional callback (array $claims, ?string $footer): mixed
    * @return mixed Decrypted claims array or value returned by handleResult
    * @throws TokenException
    */
-  public function decrypt(string $token, ?string $implicitAssertion = null, ?callable $handleResult = null): mixed {
+  public function decrypt(string $token, array|string|null $implicitAssertion = null, ?callable $handleResult = null): mixed {
     $footer = $this->peekFooter($token);
     $kid = ($footer !== '' && $footer !== null) ? $footer : $this->defaultKeyId;
 
@@ -107,6 +111,9 @@ class OpaqueToken {
 
     try {
       $parser = Parser::getLocal($symmetricKey, $this->protocols);
+      if ($implicitAssertion !== null && $implicitAssertion !== '' && $implicitAssertion !== []) {
+        $parser->setImplicitAssertions(is_array($implicitAssertion) ? $implicitAssertion : [$implicitAssertion]);
+      }
       $parsed = $parser->parse(trim($token));
 
       $claims = $parsed->getClaims();

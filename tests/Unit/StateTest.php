@@ -140,4 +140,22 @@ describe('State Eloquent Model', function () {
 
     expect($state->storedEvents()->toSql())->toContain('stored_events');
   });
+
+  test('canonicalizes composite array state_id keys regardless of key order', function () {
+    $a = State::resolveStateKey([
+      'type' => 'simple-transaction',
+      'id' => ['project_id' => 10, 'tx' => ['b' => 2, 'a' => 1], 'tags' => ['x', 'y']],
+    ]);
+    $b = State::resolveStateKey([
+      'type' => 'simple-transaction',
+      'id' => ['tags' => ['x', 'y'], 'tx' => ['a' => 1, 'b' => 2], 'project_id' => 10],
+    ]);
+    $reorderedList = State::resolveStateKey([
+      'type' => 'simple-transaction',
+      'id' => ['project_id' => 10, 'tx' => ['a' => 1, 'b' => 2], 'tags' => ['y', 'x']],
+    ]);
+
+    expect($a['state_id'])->toBe($b['state_id'])
+      ->and($a['state_id'])->not->toBe($reorderedList['state_id']);
+  });
 });

@@ -22,8 +22,24 @@ trait HasStateKey {
 
     return [
       'type_id' => is_int($type) ? $type : StateType::idFor((string)$type),
-      'state_id' => is_array($id) ? json_encode($id) : (string)$id,
+      'state_id' => is_array($id)
+        ? json_encode(static::canonicalizeStateId($id), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
+        : (string)$id,
     ];
+  }
+
+  private static function canonicalizeStateId(mixed $value): mixed {
+    if (!is_array($value)) {
+      return $value;
+    }
+
+    $value = array_map(self::canonicalizeStateId(...), $value);
+
+    if (!array_is_list($value)) {
+      ksort($value, SORT_STRING);
+    }
+
+    return $value;
   }
 
   /**
