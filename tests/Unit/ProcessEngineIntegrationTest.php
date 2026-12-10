@@ -4,7 +4,6 @@ use SlimeSystems\Hatsume\Command;
 use SlimeSystems\Hatsume\Event;
 use SlimeSystems\Hatsume\EventDispatcher;
 use SlimeSystems\Hatsume\EventQueue;
-use SlimeSystems\Hatsume\EventRouter;
 use SlimeSystems\Hatsume\ProcessHelper;
 use SlimeSystems\Hatsume\TransitoryEvent;
 use SlimeSystems\Hatsume\UnknownCommand;
@@ -70,6 +69,14 @@ class AccountProcess {
 class AccountProjection {
   public array $accounts = [];
 
+  public function handleEvent(object $event, array $meta = []): void {
+    match ($event::class) {
+      AccountCreated::class => $this->onCreated($event, $meta),
+      AccountRenamed::class => $this->onRenamed($event, $meta),
+      default => null,
+    };
+  }
+
   public function onCreated(AccountCreated $event, array $meta = []): void {
     $this->accounts[$event->data['id']] = [
       'email' => $event->data['email'],
@@ -85,14 +92,10 @@ class AccountProjection {
 describe('Process Engine Integration (Hatsume Core)', function () {
   test('executes end-to-end command-process-event cycle with projections and persistence filtering', function () {
     $projection = new AccountProjection();
-    $router = new EventRouter([
-      AccountCreated::class => [$projection, 'onCreated'],
-      AccountRenamed::class => [$projection, 'onRenamed'],
-    ]);
 
     $journal = [];
     $bus = new EventDispatcher(
-      new EventQueue($router),
+      new EventQueue($projection->handleEvent(...)),
       function (array $events, array $meta) use (&$journal) {
         foreach ($events as $event) {
           if (!($event instanceof TransitoryEvent)) {

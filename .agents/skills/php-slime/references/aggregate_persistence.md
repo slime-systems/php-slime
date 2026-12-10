@@ -242,7 +242,7 @@ class DomainEventServiceProvider extends ServiceProvider
             // 2. Persistent Event Store (skips TransitoryEvents)
             $eventStore = StoredEvent::persistEvents(...);
 
-            // 3. Laravel Event Bus Bridge
+            // 3. Laravel Event Bus Bridge (Optional)
             $eventBus = new EventBusBridge($app->make(Dispatcher::class));
 
             return new DomainEventDispatcher(

@@ -8,7 +8,6 @@ use SlimeSystems\Bridge\Laravel\EventBusBridge;
 use SlimeSystems\Hatsume\Event;
 use SlimeSystems\Hatsume\EventDispatcher;
 use SlimeSystems\Hatsume\EventQueue;
-use SlimeSystems\Hatsume\EventRouter;
 
 class PlumbingEventA {
   use Event;
@@ -18,7 +17,7 @@ class PlumbingEventB {
   use Event;
 }
 
-describe('Event Plumbing (Dispatcher, Queue, Router, BusBridge)', function () {
+describe('Event Plumbing (Dispatcher, Queue, BusBridge)', function () {
   it('dispatches events and metadata across multiple handlers', function () {
     $log1 = [];
     $log2 = [];
@@ -40,20 +39,19 @@ describe('Event Plumbing (Dispatcher, Queue, Router, BusBridge)', function () {
       ->and($log1[0][1]['trace'])->toBe('xyz');
   });
 
-  it('unpacks batches in EventQueue and routes by class in EventRouter', function () {
+  it('unpacks batches in EventQueue and dispatches by event class', function () {
     $receivedA = [];
     $receivedB = [];
 
-    $router = new EventRouter([
-      PlumbingEventA::class => function ($e, $meta) use (&$receivedA) {
-        $receivedA[] = [$e->data, $meta];
-      },
-      PlumbingEventB::class => function ($e, $meta) use (&$receivedB) {
-        $receivedB[] = [$e->data, $meta];
-      },
-    ]);
+    $handler = function (object $e, array $meta) use (&$receivedA, &$receivedB): void {
+      match ($e::class) {
+        PlumbingEventA::class => $receivedA[] = [$e->data, $meta],
+        PlumbingEventB::class => $receivedB[] = [$e->data, $meta],
+        default => null,
+      };
+    };
 
-    $queue = new EventQueue($router);
+    $queue = new EventQueue($handler);
 
     $events = [
       new PlumbingEventA(['val' => 10]),
