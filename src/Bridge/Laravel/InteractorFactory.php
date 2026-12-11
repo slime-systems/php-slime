@@ -21,7 +21,7 @@ readonly class InteractorFactory {
    * @param callable $loadProcess Factory creating the process aggregate
    * @param mixed ...$options Additional Interactor options (model, maxRetries, context, eventHandler)
    */
-  public function make(mixed $stateKey, callable $loadProcess, mixed ...$options): Interactor {
+  public function __invoke(mixed $stateKey, callable $loadProcess, mixed ...$options): Interactor {
     $options['eventHandler'] ??= $this->container->make(DomainEventDispatcher::class);
 
     return new Interactor(

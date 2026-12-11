@@ -68,7 +68,7 @@ class AppServiceProvider extends ServiceProvider {
 }
 ```
 
-* Both bindings are lazy—requests that never resolve `DomainEventDispatcher` (via `InteractorFactory::make()`) never construct the bus.
+* Both bindings are lazy—requests that never invoke `InteractorFactory` (to resolve `DomainEventDispatcher`) never construct the bus.
 * `SlimeSystems\SlimeServiceProvider` is auto-discovered via Composer and registers `SlimeBlueprint` macros (`binaryUuid`, `fixedBinary`, `bytes`).
 
 ---

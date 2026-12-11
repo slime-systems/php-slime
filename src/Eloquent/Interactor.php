@@ -123,7 +123,7 @@ class Interactor {
    */
   private function resolveKeyAttributes(mixed $key, string $modelClass): array {
     if (is_subclass_of($modelClass, State::class) || $modelClass === State::class) {
-      return State::resolveKey($key);
+      return State::resolveStateKey($key);
     }
 
     return is_array($key) ? $key : [new $modelClass()->getKeyName() => $key];

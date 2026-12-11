@@ -251,10 +251,9 @@ class OrderProcess {
 
 ## 3. Running Commands via `Interactor` & `InteractorFactory`
 
-Inject `SlimeSystems\Bridge\Laravel\InteractorFactory`—it auto-resolves from Laravel's container and resolves `DomainEventDispatcher` lazily only when `make()` is called (so read-only controller actions never initialize the bus):
+Inject `SlimeSystems\Bridge\Laravel\InteractorFactory`—it is an invokable factory (`__invoke`) that auto-resolves from Laravel's container and resolves `DomainEventDispatcher` lazily only when called (so read-only actions never initialize the bus):
 
-* **Controllers / Services / Artisan commands:** inject via `__construct(private readonly InteractorFactory $interactors)`.
-* **Queued Jobs (`ShouldQueue`):** inject via method injection in `handle(InteractorFactory $interactors)` (never store it on the job's constructor, since `DomainEventDispatcher` holds closures).
+* Inject via `__construct(private readonly InteractorFactory $makeInteractor)` (or method-inject in Artisan `handle()`) and call `($this->makeInteractor)(...)`.
 
 How `Interactor` executes:
 * Loads the `State` row (or creates a new one), calls `$loadProcess($record->state ?? [], $record)`, runs your command(s), saves `state`, advances `next_position` & `lock_version`, and dispatches events with `_state_key`, `_position`, and `_is_replay => false`.
@@ -274,7 +273,7 @@ use SlimeSystems\Eloquent\Interactor;
 
 class OrderController extends Controller {
   public function __construct(
-    private readonly InteractorFactory $interactors,
+    private readonly InteractorFactory $makeInteractor,
   ) {}
 
   public function store(/* ... */) {
@@ -292,7 +291,7 @@ class OrderController extends Controller {
   }
 
   private function interactor(?int $id = null): Interactor {
-    return $this->interactors->make(
+    return ($this->makeInteractor)(
       stateKey: $id !== null
         ? ['type' => 'order', 'id' => $id]
         : fn() => ['type' => 'order', 'id' => $this->newOrderId()],
@@ -314,13 +313,13 @@ class OrderController extends Controller {
 ### Live Context (`withContext`)
 Prefer putting anything projections need into `$event->data` or `$event->metadata` so `EventReplayer` can reproduce it deterministically. `withContext([...])` is useful occasionally for non-serializable live values (including controller callables like `['notify' => $this->notify(...)]`), because `$context` stays in memory for that dispatch—just guard usage in `handleEvent()` (`($context['notify'] ?? null)?->__invoke(...)` or check `!($context['_is_replay'] ?? false)`) since `withContext()` values are not persisted or present during replay.
 
-### Composite Aggregate IDs
-Always nest multi-part IDs under `'id'` (or `'state_id'`), never as top-level keys:
+### Multi-Part `state_id` (Optional)
+Default to a single scalar/string `id` (`['type' => 'order', 'id' => $orderId]`). Only encode a multi-part `id` at the application layer when the aggregate genuinely has no single ID (e.g., pairwise edges like `"{$groupId}:{$accountId}"` or periodic billing ledgers like `"{$fundId}:{$date}"`). Pass the encoded string under `'id'` (never as arrays or top-level keys, and keep it within `VARCHAR(255)`):
 
 ```php
 stateKey: [
-  'type' => 'tenant-order',
-  'id' => ['tenant_id' => $tenantId, 'order_id' => $orderId],
+  'type' => 'api-charge',
+  'id' => "{$fundId}:{$date}",
 ]
 ```
 
@@ -352,7 +351,7 @@ abstract class ApiController extends Controller {
 
 ## 5. Custom State Models
 
-Pass `model: YourStateModel::class` to `Interactor` / `InteractorFactory::make()` to store aggregate state in a dedicated table instead of `process_states`:
+Pass `model: YourStateModel::class` to `Interactor` / `InteractorFactory` to store aggregate state in a dedicated table instead of `process_states`:
 
 * Must have `state` (array/JSON/`MessagePackCast`), `next_position`, and `lock_version` columns.
 * `Interactor` resolves associative `stateKey` arrays directly as column filters (`firstOrNew($keyAttributes)` and `where($keyAttributes)->where('lock_version', ...)->update(...)`).

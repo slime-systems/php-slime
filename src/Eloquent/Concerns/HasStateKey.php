@@ -11,45 +11,19 @@ use SlimeSystems\Eloquent\StateType;
 
 trait HasStateKey {
   /**
-   * Resolve composite key attributes from a structured array or scalar.
+   * Resolve (type_id, state_id) columns from a ['type' => ..., 'id' => ...] key array.
    *
    * @param array<string, mixed> $key
    * @return array{type_id: int, state_id: string}
    */
   public static function resolveStateKey(array $key): array {
     $type = $key['type_id'] ?? $key['type'];
-    $id = $key['state_id'] ?? $key['id'] ?? null;
+    $id = $key['state_id'] ?? $key['id'];
 
     return [
       'type_id' => is_int($type) ? $type : StateType::idFor((string)$type),
-      'state_id' => is_array($id)
-        ? json_encode(static::canonicalizeStateId($id), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
-        : (string)$id,
+      'state_id' => (string)$id,
     ];
-  }
-
-  private static function canonicalizeStateId(mixed $value): mixed {
-    if (!is_array($value)) {
-      return $value;
-    }
-
-    $value = array_map(self::canonicalizeStateId(...), $value);
-
-    if (!array_is_list($value)) {
-      ksort($value, SORT_STRING);
-    }
-
-    return $value;
-  }
-
-  /**
-   * Alias for resolveStateKey.
-   *
-   * @param array<string, mixed> $key
-   * @return array{type_id: int, state_id: string}
-   */
-  public static function resolveKey(array $key): array {
-    return static::resolveStateKey($key);
   }
 
   /**

@@ -192,7 +192,7 @@ describe('Eloquent Interactor', function () {
     $factory = new InteractorFactory($this->app);
     expect($resolved)->toBeFalse();
 
-    $interactor = $factory->make(
+    $interactor = $factory(
       stateKey: ['type' => 'wallet', 'id' => 'w-factory'],
       loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
       context: ['actor' => 'usr-9'],
