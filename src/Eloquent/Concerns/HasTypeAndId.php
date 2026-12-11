@@ -1,6 +1,6 @@
 <?php
 
-declare(strict_types=1);
+declare(strict_types = 1);
 
 namespace SlimeSystems\Eloquent\Concerns;
 
@@ -9,33 +9,38 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Schema\Blueprint;
 use SlimeSystems\Eloquent\StateType;
 
-trait HasStateKey {
+trait HasTypeAndId {
   /**
-   * Resolve (type_id, state_id) columns from a ['type' => ..., 'id' => ...] key array.
+   * Resolve (type_id, state_id) columns from aggregate type and ID.
    *
-   * @param array<string, mixed> $key
    * @return array{type_id: int, state_id: string}
    */
-  public static function resolveStateKey(array $key): array {
-    $type = $key['type_id'] ?? $key['type'];
-    $id = $key['state_id'] ?? $key['id'];
-
+  public static function resolveTypeAndId(int|string $type, int|string $id): array {
     return [
-      'type_id' => is_int($type) ? $type : StateType::idFor((string)$type),
+      'type_id' => is_int($type) ? $type : StateType::idFor($type),
       'state_id' => (string)$id,
     ];
   }
 
   /**
-   * Scope query to matching composite state key.
+   * Scope query to matching (type_id, state_id).
    *
    * @param Builder<static> $query
-   * @param mixed $key
    * @return Builder<static>
    */
-  public function scopeWhereStateKey(Builder $query, mixed $key): Builder {
-    $resolved = static::resolveStateKey(is_array($key) ? $key : ['id' => $key]);
+  public function scopeWhereTypeAndId(Builder $query, int|string $type, int|string $id): Builder {
+    $resolved = static::resolveTypeAndId($type, $id);
     return $query->where('type_id', $resolved['type_id'])->where('state_id', $resolved['state_id']);
+  }
+
+  /**
+   * Scope query to a specific aggregate.
+   *
+   * @param Builder<static> $query
+   * @return Builder<static>
+   */
+  public function scopeForAggregate(Builder $query, int|string $type, int|string $id): Builder {
+    return $this->scopeWhereTypeAndId($query, $type, $id);
   }
 
   /**
@@ -53,11 +58,10 @@ trait HasStateKey {
   }
 
   /**
-   * Add composite state key columns to schema blueprint.
+   * Add composite (type_id, state_id) columns to schema blueprint.
    */
-  public static function createStateKeyBlueprint(Blueprint $table): void {
+  public static function createTypeAndIdBlueprint(Blueprint $table): void {
     $table->unsignedInteger('type_id');
     $table->string('state_id');
   }
 }
-

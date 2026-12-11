@@ -1,6 +1,5 @@
 <?php
 
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use SlimeSystems\Bridge\Laravel\InteractorFactory;
@@ -47,7 +46,8 @@ describe('Eloquent Interactor', function () {
   test('executes batch commands, persists state, and dispatches events with context', function () {
     $dispatched = [];
     $interactor = (new Interactor(
-      stateKey: ['type' => 'wallet', 'id' => 'w-1'],
+      type: 'wallet',
+      id: 'w-1',
       loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
       eventHandler: function ($events, $context) use (&$dispatched) {
         $dispatched = ['events' => $events, 'context' => $context];
@@ -69,7 +69,8 @@ describe('Eloquent Interactor', function () {
     expect($dispatched['events'])->toBe(['opened', 'deposited'])
       ->and($dispatched['context'])->toMatchArray([
         'actor' => 'usr-1',
-        '_state_key' => ['type' => 'wallet', 'id' => 'w-1'],
+        '_type_id' => $record->type_id,
+        '_state_id' => 'w-1',
         '_position' => 1,
         '_is_replay' => false,
       ]);
@@ -77,7 +78,8 @@ describe('Eloquent Interactor', function () {
 
   test('advances lock_version and next_position on rehydrated calls', function () {
     $interactor = new Interactor(
-      stateKey: ['type' => 'wallet', 'id' => 'w-2'],
+      type: 'wallet',
+      id: 'w-2',
       loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
     );
 
@@ -90,19 +92,43 @@ describe('Eloquent Interactor', function () {
       ->and($record->lock_version)->toBe(1);
   });
 
-  test('returns empty array without touching database when no events produced', function () {
-    $lazyKeyCalled = false;
+  test('evaluates lazy id closure only when events are produced', function () {
+    $lazyIdCalls = 0;
+    $dispatched = [];
     $interactor = new Interactor(
-      stateKey: function () use (&$lazyKeyCalled) {
-        $lazyKeyCalled = true;
-        return ['type' => 'wallet', 'id' => 'w-none'];
+      type: 'wallet',
+      id: function () use (&$lazyIdCalls) {
+        $lazyIdCalls++;
+        return 'w-lazy';
       },
       loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
+      eventHandler: function ($events, $context) use (&$dispatched) {
+        $dispatched = $context;
+      },
     );
 
     expect($interactor((object)[]))->toBeEmpty()
-      ->and($lazyKeyCalled)->toBeFalse()
-      ->and(State::count())->toBe(0);
+      ->and($lazyIdCalls)->toBe(0)
+      ->and(State::count())->toBe(0)
+      ->and(StateType::count())->toBe(0);
+
+    $interactor((object)['event' => 'opened', 'state' => ['balance' => 10]]);
+
+    expect($lazyIdCalls)->toBe(1)
+      ->and(State::findByTypeAndId('wallet', 'w-lazy'))->not->toBeNull()
+      ->and($dispatched['_state_id'])->toBe('w-lazy');
+  });
+
+  test('treats string id matching a PHP function name as literal id', function () {
+    $interactor = new Interactor(
+      type: 'wallet',
+      id: 'time',
+      loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
+    );
+
+    $interactor((object)['event' => 'opened', 'state' => ['balance' => 5]]);
+
+    expect(State::findByTypeAndId('wallet', 'time')?->state)->toBe(['balance' => 5]);
   });
 
   test('retries on collision and throws StaleRecordException when exhausted', function () {
@@ -115,10 +141,10 @@ describe('Eloquent Interactor', function () {
       'lock_version' => 0,
     ]))->save();
 
-    // Recovers when collision occurs before retry limit
     $attempts = 0;
     $interactor = new Interactor(
-      stateKey: ['type' => 'wallet', 'id' => 'w-retry'],
+      type: 'wallet',
+      id: 'w-retry',
       loadProcess: function (?array $state = null) use ($typeId, &$attempts) {
         if (++$attempts === 1) {
           State::where('type_id', $typeId)->where('state_id', 'w-retry')->increment('lock_version');
@@ -133,9 +159,9 @@ describe('Eloquent Interactor', function () {
       ->and($attempts)->toBe(2)
       ->and(State::findByTypeAndId('wallet', 'w-retry')->lock_version)->toBe(2);
 
-    // Throws StaleRecordException when retries are exhausted
     $failing = new Interactor(
-      stateKey: ['type' => 'wallet', 'id' => 'w-retry'],
+      type: 'wallet',
+      id: 'w-retry',
       loadProcess: function (?array $state = null) use ($typeId) {
         State::where('type_id', $typeId)->where('state_id', 'w-retry')->increment('lock_version');
         return new TestProcess($state ?? []);
@@ -145,37 +171,6 @@ describe('Eloquent Interactor', function () {
 
     expect(fn() => $failing((object)['event' => 'fail']))
       ->toThrow(StaleRecordException::class);
-  });
-
-  test('supports single-key model and lazy key generation', function () {
-    Schema::dropIfExists('single_key_states');
-    Schema::create('single_key_states', function (Blueprint $table) {
-      $table->string('id')->primary();
-      $table->json('state')->nullable();
-      $table->unsignedBigInteger('next_position')->default(1);
-      $table->unsignedBigInteger('lock_version')->default(0);
-    });
-
-    $model = new class extends Model {
-      protected $table = 'single_key_states';
-      public $timestamps = false;
-      public $incrementing = false;
-      protected $guarded = [];
-      protected $casts = ['state' => 'array'];
-    };
-
-    $interactor = new Interactor(
-      stateKey: fn() => 'single-001',
-      loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
-      model: $model::class,
-    );
-
-    $interactor((object)['event' => 'created', 'state' => ['user' => 'Sam']]);
-
-    $record = $model::find('single-001');
-    expect($record)->not->toBeNull()
-      ->and($record->state)->toBe(['user' => 'Sam'])
-      ->and($record->next_position)->toBe(2);
   });
 
   test('InteractorFactory resolves DomainEventDispatcher lazily via container', function () {
@@ -193,7 +188,8 @@ describe('Eloquent Interactor', function () {
     expect($resolved)->toBeFalse();
 
     $interactor = $factory(
-      stateKey: ['type' => 'wallet', 'id' => 'w-factory'],
+      type: 'wallet',
+      id: 'w-factory',
       loadProcess: fn(?array $state = null) => new TestProcess($state ?? []),
       context: ['actor' => 'usr-9'],
     );

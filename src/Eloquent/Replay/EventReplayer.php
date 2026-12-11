@@ -19,19 +19,21 @@ class EventReplayer {
    * Static convenience helper to replay an aggregate's events.
    */
   public static function forAggregate(
-    mixed    $stateKey,
-    callable $handler,
-    int      $fromPosition = 1,
-    ?int     $toPosition = null,
-    int      $chunkSize = 500,
+    int|string $type,
+    int|string $id,
+    callable   $handler,
+    int        $fromPosition = 1,
+    ?int       $toPosition = null,
+    int        $chunkSize = 500,
   ): int {
-    return (new self())->replayAggregate($stateKey, $handler, $fromPosition, $toPosition, $chunkSize);
+    return (new self())->replayAggregate($type, $id, $handler, $fromPosition, $toPosition, $chunkSize);
   }
 
   /**
-   * Replays events for a specific aggregate state key into a projection handler.
+   * Replays events for a specific aggregate into a projection handler.
    *
-   * @param mixed $stateKey
+   * @param int|string $type
+   * @param int|string $id
    * @param callable(object, array<string, mixed>=): void $handler
    * @param int $fromPosition Starting position (inclusive, defaults to 1)
    * @param int|null $toPosition Ending position (inclusive, optional)
@@ -39,28 +41,28 @@ class EventReplayer {
    * @return int Total number of events replayed
    */
   public function replayAggregate(
-    mixed    $stateKey,
-    callable $handler,
-    int      $fromPosition = 1,
-    ?int     $toPosition = null,
-    int      $chunkSize = 500,
+    int|string $type,
+    int|string $id,
+    callable   $handler,
+    int        $fromPosition = 1,
+    ?int       $toPosition = null,
+    int        $chunkSize = 500,
   ): int {
     $modelClass = is_string($this->model) ? $this->model : $this->model::class;
 
     /** @var Builder<StoredEvent> $query */
-    $query = $modelClass::forAggregate($stateKey)->fromPosition($fromPosition);
+    $query = $modelClass::forAggregate($type, $id)->fromPosition($fromPosition);
 
     if ($toPosition !== null) {
       $query->where('position', '<=', $toPosition);
     }
 
     $count = 0;
-    $query->chunk($chunkSize, function (Collection $chunk) use ($handler, $stateKey, &$count) {
+    $query->chunk($chunkSize, function (Collection $chunk) use ($handler, &$count) {
       /** @var StoredEvent $storedEvent */
       foreach ($chunk as $storedEvent) {
         $event = $storedEvent->toEvent();
         $context = [
-          '_state_key' => $stateKey,
           '_type_id' => $storedEvent->type_id,
           '_state_id' => $storedEvent->state_id,
           '_position' => $storedEvent->position,
@@ -117,10 +119,6 @@ class EventReplayer {
       foreach ($chunk as $storedEvent) {
         $event = $storedEvent->toEvent();
         $context = [
-          '_state_key' => [
-            'type_id' => $storedEvent->type_id,
-            'state_id' => $storedEvent->state_id,
-          ],
           '_type_id' => $storedEvent->type_id,
           '_state_id' => $storedEvent->state_id,
           '_position' => $storedEvent->position,

@@ -2,9 +2,11 @@
 
 namespace SlimeSystems\Eloquent;
 
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use InvalidArgumentException;
 
 class Interactor {
   private readonly mixed $eventHandler;
@@ -13,15 +15,24 @@ class Interactor {
   private array $context;
 
   /**
-   * @param mixed $stateKey Scalar ID, composite array key, or callable returning state key
+   * @param int|string $type Aggregate type name or ID
+   * @param int|string|Closure $id Aggregate ID or lazy closure resolving the ID
    * @param callable(array<string, mixed>, ?Model=): object $loadProcess Factory creating the process aggregate
    * @param mixed ...$options Optional dependencies: eventHandler, model, maxRetries, context
    */
   public function __construct(
-    private readonly mixed $stateKey,
+    private readonly int|string $type,
+    private readonly int|string|Closure $id,
     private readonly mixed $loadProcess,
     ...$options,
   ) {
+    if ($this->type === '') {
+      throw new InvalidArgumentException('Interactor type cannot be empty.');
+    }
+    if ($this->id === '') {
+      throw new InvalidArgumentException('Interactor id cannot be empty.');
+    }
+
     $this->eventHandler = $options['eventHandler'] ?? null;
     $this->model = $options['model'] ?? State::class;
     $this->maxRetries = $options['maxRetries'] ?? 100;
@@ -71,12 +82,12 @@ class Interactor {
    * @throws StaleRecordException
    */
   private function executeOnce(array $commands): array {
-    $isLazyKey = is_callable($this->stateKey);
-    /** @var class-string<Model> $modelClass */
+    $isLazyId = $this->id instanceof Closure;
+    /** @var class-string<State> $modelClass */
     $modelClass = is_string($this->model) ? $this->model : $this->model::class;
 
-    $keyAttributes = $isLazyKey ? [] : $this->resolveKeyAttributes($this->stateKey, $modelClass);
-    $record = $isLazyKey ? new $modelClass() : $modelClass::firstOrNew($keyAttributes);
+    $keyAttributes = $isLazyId ? [] : $modelClass::resolveTypeAndId($this->type, $this->id);
+    $record = $isLazyId ? new $modelClass() : $modelClass::firstOrNew($keyAttributes);
 
     $initialNextPosition = (int)($record->next_position ?? 1);
     $process = ($this->loadProcess)($record->state ?? [], $record);
@@ -93,12 +104,11 @@ class Interactor {
     $record->state = $process->state();
     $record->next_position = $initialNextPosition + count($pendingEvents);
 
-    $savedStateKey = $isLazyKey ? ($this->stateKey)() : $this->stateKey;
-    $activeKeyAttributes = $isLazyKey
-      ? $this->resolveKeyAttributes($savedStateKey, $modelClass)
+    $activeKeyAttributes = $isLazyId
+      ? $modelClass::resolveTypeAndId($this->type, $this->resolveLazyId())
       : $keyAttributes;
 
-    if ($isLazyKey) {
+    if ($isLazyId) {
       $record->fill($activeKeyAttributes);
     }
 
@@ -106,7 +116,8 @@ class Interactor {
 
     if ($this->eventHandler !== null) {
       ($this->eventHandler)($pendingEvents, array_merge($this->context, [
-        '_state_key' => $savedStateKey,
+        '_type_id' => $activeKeyAttributes['type_id'],
+        '_state_id' => $activeKeyAttributes['state_id'],
         '_position' => $initialNextPosition,
         '_is_replay' => false,
       ]));
@@ -115,18 +126,13 @@ class Interactor {
     return $pendingEvents;
   }
 
-  /**
-   * Resolves raw key input into database column attributes.
-   *
-   * @param class-string<Model> $modelClass
-   * @return array<string, mixed>
-   */
-  private function resolveKeyAttributes(mixed $key, string $modelClass): array {
-    if (is_subclass_of($modelClass, State::class) || $modelClass === State::class) {
-      return State::resolveStateKey($key);
+  private function resolveLazyId(): int|string {
+    $id = ($this->id)();
+    if ($id === '') {
+      throw new InvalidArgumentException('Interactor id cannot be empty.');
     }
 
-    return is_array($key) ? $key : [new $modelClass()->getKeyName() => $key];
+    return $id;
   }
 
   /**
@@ -140,10 +146,10 @@ class Interactor {
       try {
         $record->save();
       } catch (UniqueConstraintViolationException $e) {
-        throw new StaleRecordException('Concurrent write detected: record already exists for state key.', previous: $e);
+        throw new StaleRecordException('Concurrent write detected: record already exists for aggregate.', previous: $e);
       } catch (QueryException $e) {
         if ($e->getCode() === '23505' || $e->getCode() === '23000' || str_contains($e->getMessage(), 'UNIQUE')) {
-          throw new StaleRecordException('Concurrent write detected: record already exists for state key.', previous: $e);
+          throw new StaleRecordException('Concurrent write detected: record already exists for aggregate.', previous: $e);
         }
         throw $e;
       }

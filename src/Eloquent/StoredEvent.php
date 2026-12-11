@@ -9,9 +9,10 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
+use InvalidArgumentException;
 use RuntimeException;
 use SlimeSystems\Eloquent\Casts\MessagePackCast;
-use SlimeSystems\Eloquent\Concerns\HasStateKey;
+use SlimeSystems\Eloquent\Concerns\HasTypeAndId;
 use SlimeSystems\Eloquent\Serialization\MessagePackSerializer;
 use SlimeSystems\Hatsume\TransitoryEvent;
 
@@ -27,7 +28,7 @@ use SlimeSystems\Hatsume\TransitoryEvent;
  * @property-read string|null $event_class
  */
 class StoredEvent extends Model {
-  use HasStateKey;
+  use HasTypeAndId;
 
   public $incrementing = false;
   public $timestamps = false;
@@ -45,7 +46,7 @@ class StoredEvent extends Model {
   ];
 
   public static function createBlueprint(Blueprint $table, ...$options): void {
-    static::createStateKeyBlueprint($table);
+    static::createTypeAndIdBlueprint($table);
     $table->unsignedBigInteger('position');
     $table->unsignedInteger('event_type_id');
     $table->binary('data');
@@ -64,9 +65,14 @@ class StoredEvent extends Model {
       return 0;
     }
 
-    $resolvedKey = static::resolveStateKey($context['_state_key']);
-    $typeId = $resolvedKey['type_id'];
-    $stateId = $resolvedKey['state_id'];
+    $type = $context['_type_id'] ?? $context['_type']
+      ?? throw new InvalidArgumentException('Missing "_type_id" or "_type" in event context.');
+    $id = $context['_state_id'] ?? $context['_id']
+      ?? throw new InvalidArgumentException('Missing "_state_id" or "_id" in event context.');
+
+    $resolved = static::resolveTypeAndId($type, $id);
+    $typeId = $resolved['type_id'];
+    $stateId = $resolved['state_id'];
     $startPosition = (int)$context['_position'];
 
     $records = [];
@@ -109,8 +115,8 @@ class StoredEvent extends Model {
     return $this->event_class;
   }
 
-  public function scopeForAggregate(Builder $query, mixed $stateKey): Builder {
-    return $this->scopeWhereStateKey($query, $stateKey)->orderBy('position', 'asc');
+  public function scopeForAggregate(Builder $query, int|string $type, int|string $id): Builder {
+    return $this->scopeWhereTypeAndId($query, $type, $id)->orderBy('position', 'asc');
   }
 
   public function scopeFromPosition(Builder $query, int $position): Builder {

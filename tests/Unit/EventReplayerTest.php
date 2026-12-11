@@ -38,56 +38,58 @@ describe('EventReplayer', function () {
     EventType::clearCache();
   });
 
-  test('replays events for an aggregate in sequential position order', function () {
-    $events = [
+  test('replays events for an aggregate in sequential position order across chunks', function () {
+    StoredEvent::persistEvents([
       new ReplayTestAccountCreated(['id' => 1, 'name' => 'Alice']),
       new ReplayTestAccountRenamed(['id' => 1, 'name' => 'Alicia']),
       new ReplayTestAccountRenamed(['id' => 1, 'name' => 'Alicia B.']),
-    ];
-
-    StoredEvent::persistEvents($events, [
-      '_state_key' => ['type' => 'account', 'id' => 1],
+    ], [
+      '_type' => 'account',
+      '_id' => 1,
       '_position' => 1,
     ]);
 
     $replayed = [];
     $replayer = new EventReplayer();
-    $count = $replayer->replayAggregate(['type' => 'account', 'id' => 1], function ($event, $context) use (&$replayed) {
+    $count = $replayer->replayAggregate('account', 1, function ($event, $context) use (&$replayed) {
       $replayed[] = [
         'class' => $event::class,
-        'data' => $event->data,
+        'name' => $event->data['name'],
+        'type_id' => $context['_type_id'],
+        'state_id' => $context['_state_id'],
         'position' => $context['_position'],
         'is_replay' => $context['_is_replay'] ?? false,
       ];
-    }, chunkSize: 2); // Small chunk to test multi-chunk pagination
+    }, chunkSize: 2);
 
     expect($count)->toBe(3)
       ->and($replayed)->toHaveCount(3)
       ->and($replayed[0]['position'])->toBe(1)
+      ->and($replayed[0]['state_id'])->toBe('1')
+      ->and($replayed[0]['type_id'])->toBe(StateType::idFor('account'))
       ->and($replayed[0]['is_replay'])->toBeTrue()
       ->and($replayed[0]['class'])->toBe(ReplayTestAccountCreated::class)
-      ->and($replayed[0]['data']['name'])->toBe('Alice')
+      ->and($replayed[0]['name'])->toBe('Alice')
       ->and($replayed[1]['position'])->toBe(2)
-      ->and($replayed[1]['data']['name'])->toBe('Alicia')
+      ->and($replayed[1]['name'])->toBe('Alicia')
       ->and($replayed[2]['position'])->toBe(3)
-      ->and($replayed[2]['data']['name'])->toBe('Alicia B.');
+      ->and($replayed[2]['name'])->toBe('Alicia B.');
   });
 
   test('respects fromPosition and toPosition range', function () {
-    $events = [
+    StoredEvent::persistEvents([
       new ReplayTestAccountCreated(['id' => 2, 'name' => 'Bob']),
       new ReplayTestAccountRenamed(['id' => 2, 'name' => 'Bob 1']),
       new ReplayTestAccountRenamed(['id' => 2, 'name' => 'Bob 2']),
       new ReplayTestAccountRenamed(['id' => 2, 'name' => 'Bob 3']),
-    ];
-
-    StoredEvent::persistEvents($events, [
-      '_state_key' => ['type' => 'account', 'id' => 2],
+    ], [
+      '_type' => 'account',
+      '_id' => 2,
       '_position' => 1,
     ]);
 
     $positions = [];
-    $count = EventReplayer::forAggregate(['type' => 'account', 'id' => 2], function ($event, $context) use (&$positions) {
+    $count = EventReplayer::forAggregate('account', 2, function ($event, $context) use (&$positions) {
       $positions[] = $context['_position'];
     }, fromPosition: 2, toPosition: 3);
 
@@ -99,25 +101,16 @@ describe('EventReplayer', function () {
     $now = Carbon::now();
 
     StoredEvent::persistEvents([
-      new ReplayTestAccountCreated(['id' => 10, 'name' => 'Ten'], ['occurred_at' => $now->copy()->subMinutes(10)]),
-    ], [
-      '_state_key' => ['type' => 'account', 'id' => 10],
-      '_position' => 1,
-    ]);
+      new ReplayTestAccountCreated(['id' => 10, 'name' => 'Ten'], occurredAt: $now->copy()->subMinutes(10)),
+    ], ['_type' => 'account', '_id' => 10, '_position' => 1]);
 
     StoredEvent::persistEvents([
-      new ReplayTestAccountCreated(['id' => 20, 'name' => 'Twenty'], ['occurred_at' => $now->copy()->subMinutes(5)]),
-    ], [
-      '_state_key' => ['type' => 'account', 'id' => 20],
-      '_position' => 1,
-    ]);
+      new ReplayTestAccountCreated(['id' => 20, 'name' => 'Twenty'], occurredAt: $now->copy()->subMinutes(5)),
+    ], ['_type' => 'account', '_id' => 20, '_position' => 1]);
 
     StoredEvent::persistEvents([
-      new ReplayTestAccountCreated(['id' => 30, 'name' => 'Thirty'], ['occurred_at' => $now->copy()->subMinutes(1)]),
-    ], [
-      '_state_key' => ['type' => 'account', 'id' => 30],
-      '_position' => 1,
-    ]);
+      new ReplayTestAccountCreated(['id' => 30, 'name' => 'Thirty'], occurredAt: $now->copy()->subMinutes(1)),
+    ], ['_type' => 'account', '_id' => 30, '_position' => 1]);
 
     $names = [];
     $count = EventReplayer::all(function ($event) use (&$names) {

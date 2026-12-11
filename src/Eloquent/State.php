@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use SlimeSystems\Eloquent\Casts\MessagePackCast;
-use SlimeSystems\Eloquent\Concerns\HasStateKey;
+use SlimeSystems\Eloquent\Concerns\HasTypeAndId;
 
 /**
  * @property int $type_id
@@ -19,7 +19,7 @@ use SlimeSystems\Eloquent\Concerns\HasStateKey;
  * @property-read string|null $type_name
  */
 class State extends Model {
-  use HasStateKey;
+  use HasTypeAndId;
 
   public $incrementing = false;
   public $timestamps = false;
@@ -40,7 +40,7 @@ class State extends Model {
   ];
 
   public static function createBlueprint(Blueprint $table, ...$options): void {
-    static::createStateKeyBlueprint($table);
+    static::createTypeAndIdBlueprint($table);
     $table->binary('state')->nullable();
     $table->unsignedBigInteger('next_position')->default(1);
     $table->unsignedBigInteger('lock_version')->default(0);
@@ -52,19 +52,8 @@ class State extends Model {
     $table->primary(['type_id', 'state_id']);
   }
 
-  public static function find($id, $columns = ['*']): ?static {
-    if (is_array($id)) {
-      return static::whereStateKey($id)->first($columns);
-    }
-    return parent::find($id, $columns);
-  }
-
-  public static function findByTypeAndId(int|string $type, string|int $stateId, array $columns = ['*']): ?static {
-    return static::find(['type' => $type, 'id' => $stateId], $columns);
-  }
-
-  public function scopeForAggregate(Builder $query, mixed $key): Builder {
-    return $this->scopeWhereStateKey($query, $key);
+  public static function findByTypeAndId(int|string $type, int|string $id, array $columns = ['*']): ?static {
+    return static::forAggregate($type, $id)->first($columns);
   }
 
   public function getKey(): array {
@@ -75,7 +64,7 @@ class State extends Model {
   }
 
   public function storedEvents(): Builder {
-    return StoredEvent::forAggregate($this->getKey());
+    return StoredEvent::forAggregate($this->type_id, $this->state_id);
   }
 
   protected function setKeysForSaveQuery($query) {
