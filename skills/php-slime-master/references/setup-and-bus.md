@@ -3,7 +3,8 @@
 ## Contents
 1. [Core Migrations](#1-core-migrations)
 2. [Lazy Bus Wiring in AppServiceProvider](#2-lazy-bus-wiring-in-appserviceprovider)
-3. [Optional: Global Sequence Offset](#3-optional-global-sequence-offset)
+3. [Base Controller Setup (`InitializesEvents`)](#3-base-controller-setup-initializesevents)
+4. [Optional: Global Sequence Offset](#4-optional-global-sequence-offset)
 
 ---
 
@@ -73,7 +74,29 @@ class AppServiceProvider extends ServiceProvider {
 
 ---
 
-## 3. Optional: Global Sequence Offset
+## 3. Base Controller Setup (`InitializesEvents`)
+
+Include `SlimeSystems\Http\Concerns\InitializesEvents` on your base `Controller` so all controllers inherit `$this->initializeEvent(...)` and can override `eventMetadata()` to attach audit/tracing metadata per controller or app-wide:
+
+```php
+<?php
+
+namespace App\Http\Controllers;
+
+use SlimeSystems\Http\Concerns\InitializesEvents;
+
+abstract class Controller {
+  use InitializesEvents;
+
+  protected function eventMetadata(string $eventClass, array $data = []): mixed {
+    return ['actor_id' => auth()->id()];
+  }
+}
+```
+
+---
+
+## 4. Optional: Global Sequence Offset
 
 If you want new `GlobalCount` sequences to start at a randomized offset (`1..524287`) or a per-sequence offset, configure it in `AppServiceProvider::boot()`:
 

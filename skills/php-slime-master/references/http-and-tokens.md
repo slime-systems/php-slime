@@ -10,7 +10,7 @@
 
 ## 1. `HandlesApiResponse`
 
-Include `SlimeSystems\Http\Concerns\HandlesApiResponse` in API controllers (pair with `InitializesEvents` in [domain-and-interactor.md](domain-and-interactor.md) if dispatching CQRS events):
+Include `SlimeSystems\Http\Concerns\HandlesApiResponse` in API controllers (pair with `InitializesEvents` on your base controller in [setup-and-bus.md](setup-and-bus.md) if dispatching CQRS events):
 
 * `renderSuccess($data, $status = 200, $headers = [])` → `{"data": ...}`
 * `renderException($codeOrException, $message = null, $metadata = null, $status = 422, $headers = [])` → `{"exception": {"code": ..., "message": ..., "metadata": ...}}` (omits `message`/`metadata` when null/empty).
@@ -132,7 +132,7 @@ $claims = $opaque->decrypt($token, implicitAssertion: 'system-api');
 ```
 
 ### `ContinuationToken` (Stateless Pagination Cursors)
-Wraps `OpaqueToken` with mandatory `sub` binding (verified both via PASETO v4 implicit assertion and payload `sub` check):
+Requires a `$subject` on both `issue()` and `decode()` so a cursor issued for one endpoint cannot be replayed on another:
 
 ```php
 use SlimeSystems\Tokens\State\ContinuationToken;

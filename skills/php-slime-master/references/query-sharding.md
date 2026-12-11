@@ -3,7 +3,7 @@
 > **Skip this for normal apps.** Only use `QuerySharding` when polling huge tables across multiple parallel background workers (`1..1024` shards) without overlapping rows. For standard queues, Laravel's built-in job queues are enough.
 
 ## How It Works
-`SlimeSystems\Eloquent\Concerns\QuerySharding` assigns a random 31-bit integer (`query_shard_key` by default) to each Eloquent model on instantiation and save. Workers then filter rows deterministically via `WHERE query_shard_key % shardCount = shardNumber`.
+`SlimeSystems\Eloquent\Concerns\QuerySharding` assigns a shard key automatically on model instantiation and save so parallel workers can partition rows cleanly via `->queryShard($shardCount, $shardNumber)`.
 
 ## Migration & Model
 ```php

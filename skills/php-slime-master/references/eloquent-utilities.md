@@ -3,7 +3,7 @@
 ## Contents
 1. [GlobalCount Atomic Sequences](#1-globalcount-atomic-sequences)
 2. [BinaryHex, BinaryHexCast & SlimeBlueprint](#2-binaryhex-binaryhexcast--slimeblueprint)
-3. [MessagePack Serialization & FieldType Interning](#3-messagepack-serialization--fieldtype-interning)
+3. [MessagePack Serialization & `MessagePackCast`](#3-messagepack-serialization--messagepackcast)
 
 ---
 
@@ -82,10 +82,9 @@ ApiSession::where('token_hash', BinaryHex::val($hexOrRaw))->first();
 
 ---
 
-## 3. MessagePack Serialization & `FieldType` Interning
+## 3. MessagePack Serialization & `MessagePackCast`
 
-`State::$state`, `StoredEvent::$data`, and `StoredEvent::$metadata` use `SlimeSystems\Eloquent\Casts\MessagePackCast`, backed by `MessagePackSerializer`:
-* Automatically preserves `Carbon`/`DateTimeInterface` (`DateTimeExtension`) and `SlimeSystems\ObjectId` (`ObjectIdExtension`).
-* When the `field_types` table exists (`FieldType::isAvailable()`), associative map keys are recursively interned to small integer IDs via `FieldType::idFor()` on pack and restored via `FieldType::nameFor()` on unpack.
-* Disable globally if needed with `MessagePackSerializer::setInternKeys(false)`.
-* Use `MessagePackCast` on your own Eloquent models when storing compact structured blobs in `$table->binary('payload')`.
+Valid values inside aggregate `$state`, event `$data`/`$metadata`, or any `MessagePackCast` column:
+* **Supported types:** `null`, `bool`, `int`, `float`, `string`, arrays (lists and maps), `DateTimeInterface`/`Carbon` (restored as UTC `Carbon` with microsecond precision—timezone offsets are not preserved), and `SlimeSystems\ObjectId`. Do not store arbitrary PHP objects (Eloquent models, DTOs, closures).
+* **Integer-keyed map gotcha:** When the `field_types` migration is present, string map keys are interned as integers, so non-list arrays with integer keys (e.g., `[1 => 'x']`) can collide on unpack. Stick to string-keyed maps or lists, or disable interning with `MessagePackSerializer::setInternKeys(false)`.
+* **Storing structured data in binary columns:** When persisting schemaless arrays (or `Carbon`/`ObjectId` values) in a `$table->binary(...)` column on your own Eloquent model instead of JSON, cast the attribute to `SlimeSystems\Eloquent\Casts\MessagePackCast::class` (`null`/empty values read back as `[]`).

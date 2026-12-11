@@ -30,13 +30,13 @@ class Order extends Model {
 
   public static function handleEvent(object $event, array $context = []): void {
     match ($event::class) {
-      Placed::class => self::handlePlaced($event, $context),
-      Cancelled::class => self::handleCancelled($event, $context),
+      Placed::class => self::handlePlaced($event),
+      Cancelled::class => self::handleCancelled($event),
       default => null,
     };
   }
 
-  public static function handlePlaced(Placed $event, array $context = []): void {
+  public static function handlePlaced(Placed $event): void {
     static::indateRecord(
       ['id' => $event->data['id']],
       [
@@ -51,8 +51,8 @@ class Order extends Model {
     );
   }
 
-  public static function handleCancelled(Cancelled $event, array $context = []): void {
-    static::where('id', $context['_state_key']['id'])->update([
+  public static function handleCancelled(Cancelled $event): void {
+    static::where('id', $event->data['id'])->update([
       'status' => 'cancelled',
       'cancel_reason' => $event->data['reason'] ?? null,
     ]);
@@ -79,7 +79,8 @@ $queue = app(EventQueue::class);
 
 // Replay one aggregate (optional fromPosition / toPosition / chunkSize)
 EventReplayer::forAggregate(
-  stateKey: ['type' => 'order', 'id' => 42],
+  type: 'order',
+  id: 42,
   handler: $queue,
   fromPosition: 1,
 );
@@ -92,5 +93,5 @@ EventReplayer::all(
 );
 ```
 
-* Every replayed invocation passes `'_is_replay' => true` in `$context` (alongside `_state_key`, `_type_id`, `_state_id`, `_position`, `_occurred_at`).
+* Every replayed invocation passes `'_is_replay' => true` in `$context`.
 * `EventBusBridge` skips Laravel event dispatch when `_is_replay` is `true` (unless instantiated with `skipOnReplay: false`).

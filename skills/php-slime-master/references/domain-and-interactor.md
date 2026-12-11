@@ -4,8 +4,6 @@
 1. [Commands, Events & TransitoryEvents](#1-commands-events--transitoryevents)
 2. [Process, Closures & RapidException](#2-process-closures--rapidexception)
 3. [Running Commands via Interactor & InteractorFactory](#3-running-commands-via-interactor--interactorfactory)
-4. [Controller Event Metadata (`InitializesEvents`)](#4-controller-event-metadata-initializesevents)
-5. [Custom State Models](#5-custom-state-models)
 
 ---
 
@@ -74,12 +72,14 @@ class CancelCommand implements ArrayAccess {
   use Command;
 
   public function __construct(
+    public mixed $orderId = null,
     public mixed $reason = null,
   ) {}
 
   protected function rules(): array {
     return [
-      'reason' => ['nullable', 'string', 'max:255'],
+      'orderId' => ['required', 'integer', 'min:1'],
+      'reason' => ['required', 'string', 'max:255'],
     ];
   }
 }
@@ -145,7 +145,7 @@ class OrderReceiptQueued implements TransitoryEvent {
 
 ## 2. Process, Closures & `RapidException`
 
-* **Keep `state` minimal:** Store only lifecycle flags and aggregate invariants (`placed`, `cancelled`, counters)—not read-model columns.
+* **Processes turn commands into events:** Only store the minimum variables needed for internal decisions on future commands (e.g., `placed`, `cancelled`, counters, seen IDs). Never store full entity or display fields in `$state`—rich data belongs in the emitted Events (and flows to read-model projections).
 * **Define domain failure codes with `__CLASS__`:** Throw `RapidException` instead of creating one PSR-4 exception file per error case.
 * **Let injected closures throw to enforce preconditions:** Pass external checks/side-effects (inventory checks, pricing lookup, uniqueness, payment holds) as `Closure`s. Let them throw `RapidException` directly on failure and return normalized data on success.
 * **Run throwing checks *before* late ID generation:** Call `$generateId()` last, only after every guard and throwing closure has succeeded—so failed commands never burn sequence numbers.
@@ -170,10 +170,10 @@ class OrderProcess {
   public const string ALREADY_CANCELLED = __CLASS__ . '::ALREADY_CANCELLED';
 
   public function __construct(
-    ?array $state = null,
-    private readonly ?Closure $initializeEvent = null,
-    private readonly ?Closure $reserveStock = null,
-    private readonly ?Closure $generateOrderId = null,
+    ?array $state,
+    private readonly Closure $initializeEvent,
+    private readonly Closure $reserveStock,
+    private readonly Closure $generateOrderId,
   ) {
     $this->state = $this->mergeState([
       'placed' => false,
@@ -200,47 +200,41 @@ class OrderProcess {
   }
 
   private function place(array $attrs): void {
-    if ($this->state['placed']) {
+    if ($this->state['placed'])
       throw new RapidException(self::ALREADY_PLACED);
-    }
 
-    // 1. Run throwing precondition closures first (may throw RapidException on out-of-stock, etc.)
+    // Run throwing precondition closures first (may throw RapidException on out-of-stock, etc.)
     $reservation = ($this->reserveStock)($attrs['sku'], $attrs['quantity']);
 
-    // 2. Generate ID only after all checks pass
+    // Generate ID only after all checks pass
     $orderId = ($this->generateOrderId)();
 
-    $payload = [
-      'id' => $orderId,
-      'customer_id' => $attrs['customerId'],
-      'sku' => $attrs['sku'],
-      'quantity' => $attrs['quantity'],
-      'total_cents' => $reservation['total_cents'],
-      'express' => $attrs['express'] ?? false,
-    ];
-
-    $event = $this->initializeEvent
-      ? ($this->initializeEvent)(Placed::class, $payload)
-      : Placed::strict($payload);
-
-    $this->apply($event, new OrderReceiptQueued(['order_id' => $orderId]));
+    $this->apply(
+      ($this->initializeEvent)(Placed::class, [
+        'id' => $orderId,
+        'customer_id' => $attrs['customerId'],
+        'sku' => $attrs['sku'],
+        'quantity' => $attrs['quantity'],
+        'total_cents' => $reservation['total_cents'],
+        'express' => $attrs['express'] ?? false,
+      ]),
+      ($this->initializeEvent)(OrderReceiptQueued::class, [
+        'order_id' => $orderId,
+      ]),
+    );
   }
 
   private function cancel(array $attrs): void {
-    if (!$this->state['placed']) {
+    if (!$this->state['placed'])
       throw new RapidException(self::NOT_FOUND);
-    }
-    if ($this->state['cancelled']) {
+
+    if ($this->state['cancelled'])
       throw new RapidException(self::ALREADY_CANCELLED);
-    }
 
-    $payload = array_filter(['reason' => $attrs['reason'] ?? null], fn($v) => $v !== null);
-
-    $this->apply(
-      $this->initializeEvent
-        ? ($this->initializeEvent)(Cancelled::class, $payload)
-        : Cancelled::strict($payload),
-    );
+    $this->apply(($this->initializeEvent)(Cancelled::class, [
+      'id' => $attrs['orderId'],
+      'reason' => $attrs['reason'],
+    ]));
   }
 }
 ```
@@ -251,17 +245,12 @@ class OrderProcess {
 
 ## 3. Running Commands via `Interactor` & `InteractorFactory`
 
-Inject `SlimeSystems\Bridge\Laravel\InteractorFactory`—it is an invokable factory (`__invoke`) that auto-resolves from Laravel's container and resolves `DomainEventDispatcher` lazily only when called (so read-only actions never initialize the bus):
+Inject `SlimeSystems\Bridge\Laravel\InteractorFactory` via `__construct(private readonly InteractorFactory $makeInteractor)` (or method-inject in Artisan `handle()`) and call `($this->makeInteractor)(...)`—inject `InteractorFactory` rather than `DomainEventDispatcher` directly so read-only actions never initialize the event bus.
 
-* Inject via `__construct(private readonly InteractorFactory $makeInteractor)` (or method-inject in Artisan `handle()`) and call `($this->makeInteractor)(...)`.
-
-How `Interactor` executes:
-* Loads the `State` row (or creates a new one), calls `$loadProcess($record->state ?? [], $record)`, runs your command(s), saves `state`, advances `next_position` & `lock_version`, and dispatches events with `_state_key`, `_position`, and `_is_replay => false`.
-* On concurrent updates, reloads and retries up to `maxRetries` (default `100`) before throwing `StaleRecordException` (implements `ConcurrentWriteDetected`).
-* If the command throws or produces no `pendingEvents()`, `Interactor` returns `[]` without touching the database or calling a lazy `stateKey` closure.
+Concurrent updates are retried automatically (`maxRetries: 100` by default) before throwing `StaleRecordException`.
 
 ### Late ID Generation (`once()`)
-When creating a new aggregate whose ID comes from `GlobalCount`, `Interactor` evaluates a lazy `stateKey` closure *after* `Process` succeeds with `pendingEvents()`. Using Laravel's `once()` on a helper method lets both `stateKey` and `Process` share the same lazily allocated ID with zero extra boilerplate:
+When creating a new aggregate whose ID comes from `GlobalCount`, pass a `Closure` for `id:`—`Interactor` evaluates it only *after* `Process` succeeds with `pendingEvents()`. Using Laravel's `once()` on a helper method lets both `Interactor` and `Process` share the same lazily allocated ID:
 
 ```php
 use App\Business\Order\CancelCommand;
@@ -284,7 +273,7 @@ class OrderController extends Controller {
   }
 
   public function cancel(int $orderId /* ... */) {
-    $command = new CancelCommand(/* ... */);
+    $command = new CancelCommand(orderId: $orderId /* ... */);
 
     $events = $this->interactor($orderId)($command);
     // ...
@@ -292,9 +281,8 @@ class OrderController extends Controller {
 
   private function interactor(?int $id = null): Interactor {
     return ($this->makeInteractor)(
-      stateKey: $id !== null
-        ? ['type' => 'order', 'id' => $id]
-        : fn() => ['type' => 'order', 'id' => $this->newOrderId()],
+      type: 'order',
+      id: $id ?? $this->newOrderId(...),
       loadProcess: fn(array $state) => new OrderProcess(
         state: $state,
         initializeEvent: $this->initializeEvent(...),
@@ -310,49 +298,18 @@ class OrderController extends Controller {
 }
 ```
 
+> `once()` caches per controller/object instance—ideal for HTTP controllers handling one aggregate per request. In batch jobs or loops that create multiple aggregates on the same instance, instantiate per item or use a local memoized closure instead. For a global singleton aggregate, pass an explicit fixed string like `id: 'default'` (never `null`).
+
 ### Live Context (`withContext`)
 Prefer putting anything projections need into `$event->data` or `$event->metadata` so `EventReplayer` can reproduce it deterministically. `withContext([...])` is useful occasionally for non-serializable live values (including controller callables like `['notify' => $this->notify(...)]`), because `$context` stays in memory for that dispatch—just guard usage in `handleEvent()` (`($context['notify'] ?? null)?->__invoke(...)` or check `!($context['_is_replay'] ?? false)`) since `withContext()` values are not persisted or present during replay.
 
 ### Multi-Part `state_id` (Optional)
-Default to a single scalar/string `id` (`['type' => 'order', 'id' => $orderId]`). Only encode a multi-part `id` at the application layer when the aggregate genuinely has no single ID (e.g., pairwise edges like `"{$groupId}:{$accountId}"` or periodic billing ledgers like `"{$fundId}:{$date}"`). Pass the encoded string under `'id'` (never as arrays or top-level keys, and keep it within `VARCHAR(255)`):
+Default to a single scalar/string `id` (`type: 'order', id: $orderId`). Only encode a multi-part `id` at the application layer when the aggregate genuinely has no single ID (e.g., pairwise edges like `"{$groupId}:{$accountId}"` or periodic billing ledgers like `"{$fundId}:{$date}"`), keeping it within `VARCHAR(255)`:
 
 ```php
-stateKey: [
-  'type' => 'api-charge',
-  'id' => "{$fundId}:{$date}",
-]
+type: 'api-charge',
+id: "{$fundId}:{$date}",
 ```
 
 ### Batch Commands
 Pass multiple commands in one atomic optimistic-lock cycle: `$interactor($cmd1, $cmd2)` (or `$interactor([$cmd1, $cmd2])`).
-
----
-
-## 4. Controller Event Metadata (`InitializesEvents`)
-
-Include `SlimeSystems\Http\Concerns\InitializesEvents` in controllers (or a base controller) and override `eventMetadata()` to attach audit/tracing metadata automatically when `$this->initializeEvent(...)` builds strict events:
-
-```php
-use SlimeSystems\Http\Concerns\InitializesEvents;
-
-abstract class ApiController extends Controller {
-  use InitializesEvents;
-
-  protected function eventMetadata(string $eventClass, array $data = []): mixed {
-    return array_filter([
-      'actor_id' => auth()->id(),
-      'ip' => request()?->ip(),
-    ], fn($v) => $v !== null);
-  }
-}
-```
-
----
-
-## 5. Custom State Models
-
-Pass `model: YourStateModel::class` to `Interactor` / `InteractorFactory` to store aggregate state in a dedicated table instead of `process_states`:
-
-* Must have `state` (array/JSON/`MessagePackCast`), `next_position`, and `lock_version` columns.
-* `Interactor` resolves associative `stateKey` arrays directly as column filters (`firstOrNew($keyAttributes)` and `where($keyAttributes)->where('lock_version', ...)->update(...)`).
-* **Limitation:** Default `StoredEvent::persistEvents()` still calls `StoredEvent::resolveStateKey($context['_state_key'])`, which requires `'type'`/`'type_id'` and `'id'`/`'state_id'`. If your custom model's `stateKey` doesn't follow that shape, provide a custom event persistence handler instead of `StoredEvent::persistEvents(...)`.
